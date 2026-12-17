@@ -1,699 +1,295 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AdminUpdateModal } from './components/AdminUpdateModal';
-import { EggDictionarySection } from './components/EggDictionarySection';
-import { EggIndexSection } from './components/EggIndexSection';
-import { EggVisual } from './components/EggVisual';
-import { LiveTimersBar, type RobloxTelemetry } from './components/LiveTimersBar';
+import { useCallback, useEffect, useState } from 'react';
+import { Calculator, Globe, Home, RefreshCw, Sparkles, Zap } from 'lucide-react';
+import type { SiteDataSnapshot } from '../worker/types';
+import { CalculatorAndCollectionPage } from './components/CalculatorAndCollectionPage';
+import { HomePage } from './components/HomePage';
 import {
-  MutationCustomizer,
-  type CustomBuildEntry,
-} from './components/MutationCustomizer';
-import { ParticleField } from './components/ParticleField';
-import {
-  RobloxProfileSection,
-  type RobloxProfileData,
-} from './components/RobloxProfileSection';
-import { SpawnNotifierSection } from './components/SpawnNotifierSection';
-import {
-  DEFAULT_GAME_CONFIG,
-  formatMoneyPerSec,
-  INITIAL_SPAWNS,
-  THEME_REGISTRY,
-  type GameConfigState,
-  type HatchLogEntry,
-  type RobloxMediaInfo,
-  type SpawnEventEntry,
-  type ThemeId,
-} from './shared/eggData';
+  LiveEventsHubPage,
+  type LiveSectionFilter,
+} from './components/LiveEventsHubPage';
+import { PetsAndEggsPage } from './components/PetsAndEggsPage';
+import { WorldAndNotesPage } from './components/WorldAndNotesPage';
 
-type ActiveTab =
-  | 'overview'
-  | 'dictionary'
-  | 'spawns'
-  | 'customizer'
-  | 'profile';
+type PageId = 'home' | 'live' | 'pets' | 'world' | 'calculator';
 
-function readStorageJson<T>(key: string, fallback: T): T {
+const COLLECTION_STORAGE_KEY = 'eggpulse_my_collection_v1';
+const REFRESH_INTERVAL_SEC = 60;
+
+function loadSavedCollection(): string[] {
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const raw = localStorage.getItem(COLLECTION_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string')
+      : [];
   } catch {
-    return fallback;
+    return [];
   }
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
-  const [config, setConfig] = useState<GameConfigState>(DEFAULT_GAME_CONFIG);
-  const [previewThemeId, setPreviewThemeId] = useState<ThemeId | null>(null);
-  const [particlesEnabled, setParticlesEnabled] = useState<boolean>(() =>
-    readStorageJson('eggpulse_particles', true)
+  const [activePage, setActivePage] = useState<PageId>('home');
+  const [liveFilter, setLiveFilter] = useState<LiveSectionFilter>('all');
+  const [data, setData] = useState<SiteDataSnapshot | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [secondsUntilRefresh, setSecondsUntilRefresh] = useState<number>(
+    REFRESH_INTERVAL_SEC
   );
-  const [telemetry, setTelemetry] = useState<RobloxTelemetry | null>(null);
-  const [robloxMedia, setRobloxMedia] = useState<RobloxMediaInfo | null>(null);
-  const [isRefreshingTelemetry, setIsRefreshingTelemetry] = useState(false);
-
-  const [recentHatches, setRecentHatches] = useState<HatchLogEntry[]>([]);
-  const [hatchTotals, setHatchTotals] = useState<Record<string, number>>({});
-  const [spawns, setSpawns] = useState<SpawnEventEntry[]>(INITIAL_SPAWNS);
-
-  const [ownedEggIds, setOwnedEggIds] = useState<string[]>(() =>
-    readStorageJson<string[]>('eggpulse_owned_eggs', [
-      'xmas-crate-gingerman',
-      'xmas-village-jinglebug',
-    ])
-  );
-  const [cursedBells, setCursedBells] = useState<number>(() =>
-    readStorageJson<number>('eggpulse_cursed_bells', 124500)
-  );
-  const [customTeam, setCustomTeam] = useState<CustomBuildEntry[]>(() =>
-    readStorageJson<CustomBuildEntry[]>('eggpulse_custom_team', [])
-  );
-  const [profile, setProfile] = useState<RobloxProfileData | null>(() =>
-    readStorageJson<RobloxProfileData | null>('eggpulse_roblox_profile', null)
-  );
-
-  const [customizerEggId, setCustomizerEggId] = useState<string>(
-    'milestone-frosted-sovereign'
-  );
-  const [isAdminOpen, setIsAdminOpen] = useState(false);
-  const [bannerImgFailed, setBannerImgFailed] = useState(false);
-  const [iconImgFailed, setIconImgFailed] = useState(false);
-
-  const activeThemeId: ThemeId = previewThemeId || config.activeThemeId;
-  const activeTheme =
-    THEME_REGISTRY[activeThemeId] || THEME_REGISTRY['christmas-world'];
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', activeThemeId);
-  }, [activeThemeId]);
+  const [ownedIds, setOwnedIds] = useState<string[]>(loadSavedCollection);
 
   useEffect(() => {
     try {
-      localStorage.setItem('eggpulse_owned_eggs', JSON.stringify(ownedEggIds));
+      localStorage.setItem(COLLECTION_STORAGE_KEY, JSON.stringify(ownedIds));
     } catch {
-      // Ignore storage error
+      // Ignore storage quota errors
     }
-  }, [ownedEggIds]);
+  }, [ownedIds]);
 
-  useEffect(() => {
+  const fetchSiteData = useCallback(async () => {
+    setIsLoading(true);
     try {
-      localStorage.setItem('eggpulse_cursed_bells', JSON.stringify(cursedBells));
-    } catch {
-      // Ignore storage error
-    }
-  }, [cursedBells]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('eggpulse_custom_team', JSON.stringify(customTeam));
-    } catch {
-      // Ignore storage error
-    }
-  }, [customTeam]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('eggpulse_particles', JSON.stringify(particlesEnabled));
-    } catch {
-      // Ignore storage error
-    }
-  }, [particlesEnabled]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('eggpulse_roblox_profile', JSON.stringify(profile));
-    } catch {
-      // Ignore storage error
-    }
-  }, [profile]);
-
-  const loadGameData = useCallback(async () => {
-    try {
-      const res = await fetch('/api/game-data');
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        config?: GameConfigState;
-        recentHatches?: HatchLogEntry[];
-        hatchTotals?: Record<string, number>;
-        telemetry?: RobloxTelemetry;
-        media?: RobloxMediaInfo | null;
-      };
-      if (data.config) setConfig(data.config);
-      if (Array.isArray(data.recentHatches)) setRecentHatches(data.recentHatches);
-      if (data.hatchTotals) setHatchTotals(data.hatchTotals);
-      if (data.telemetry) setTelemetry(data.telemetry);
-      if (data.media) {
-        setRobloxMedia(data.media);
-        setBannerImgFailed(false);
-        setIconImgFailed(false);
+      const res = await fetch('/api/site-data', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`Sync endpoint returned HTTP ${res.status}`);
       }
-    } catch {
-      // Retain local default config
-    }
-  }, []);
-
-  const loadRobloxMedia = useCallback(async () => {
-    try {
-      const res = await fetch('/api/roblox-media');
-      if (!res.ok) return;
-      const data = (await res.json()) as RobloxMediaInfo;
-      setRobloxMedia(data);
-      setBannerImgFailed(false);
-      setIconImgFailed(false);
-    } catch {
-      // Non-fatal media fallback
-    }
-  }, []);
-
-  const loadSpawns = useCallback(async () => {
-    try {
-      const res = await fetch('/api/spawns');
-      if (!res.ok) return;
-      const data = (await res.json()) as { spawns?: SpawnEventEntry[] };
-      if (Array.isArray(data.spawns) && data.spawns.length > 0) {
-        setSpawns(data.spawns);
-      }
-    } catch {
-      // Keep initial spawns
-    }
-  }, []);
-
-  const refreshTelemetry = useCallback(async () => {
-    setIsRefreshingTelemetry(true);
-    try {
-      const res = await fetch('/api/game-data?force=1');
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        config?: GameConfigState;
-        telemetry?: RobloxTelemetry;
-        media?: RobloxMediaInfo | null;
-      };
-      if (data.config) setConfig(data.config);
-      if (data.telemetry) setTelemetry(data.telemetry);
-      if (data.media) {
-        setRobloxMedia(data.media);
-        setBannerImgFailed(false);
-        setIconImgFailed(false);
-      }
-    } catch {
-      // Non-fatal telemetry polling error
+      const next = (await res.json()) as SiteDataSnapshot;
+      setData(next);
+      setFetchError(null);
+      setSecondsUntilRefresh(REFRESH_INTERVAL_SEC);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to reach sync endpoint';
+      setFetchError(message);
+      setSecondsUntilRefresh(REFRESH_INTERVAL_SEC);
     } finally {
-      setIsRefreshingTelemetry(false);
+      setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadGameData();
-    void loadRobloxMedia();
-    void loadSpawns();
-    const interval = window.setInterval(() => {
-      void loadGameData();
-      void loadSpawns();
-    }, 30_000);
-    return () => window.clearInterval(interval);
-  }, [loadGameData, loadRobloxMedia, loadSpawns]);
+    void fetchSiteData();
+  }, [fetchSiteData]);
 
-  const handleToggleOwned = useCallback((eggId: string) => {
-    setOwnedEggIds((prev) =>
-      prev.includes(eggId)
-        ? prev.filter((id) => id !== eggId)
-        : [...prev, eggId]
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setSecondsUntilRefresh((prev) => {
+        if (prev <= 1) {
+          void fetchSiteData();
+          return REFRESH_INTERVAL_SEC;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [fetchSiteData]);
+
+  const handleToggleOwned = useCallback((id: string) => {
+    setOwnedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   }, []);
 
-  const handleLogHatch = useCallback(
-    async (payload: {
-      eggId: string;
-      actionType: 'Hatched' | 'Stolen';
-      mutationName: string;
-      playerName: string;
-    }) => {
-      try {
-        const res = await fetch('/api/hatches', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          recentHatches?: HatchLogEntry[];
-          hatchTotals?: Record<string, number>;
-        };
-        if (Array.isArray(data.recentHatches)) setRecentHatches(data.recentHatches);
-        if (data.hatchTotals) setHatchTotals(data.hatchTotals);
-      } catch {
-        // Ignore transient network errors
-      }
-    },
-    []
-  );
+  const handleClearCollection = useCallback(() => {
+    setOwnedIds([]);
+  }, []);
 
-  const handleSelectForCustomizer = useCallback((eggId: string) => {
-    setCustomizerEggId(eggId);
-    setActiveTab('customizer');
+  const handleNavigate = useCallback((page: PageId) => {
+    setActivePage(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleAddCustomPet = useCallback((entry: CustomBuildEntry) => {
-    setCustomTeam((prev) => [entry, ...prev].slice(0, 12));
+  const handleOpenLiveSection = useCallback((section: LiveSectionFilter) => {
+    setLiveFilter(section);
+    setActivePage('live');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleRemoveCustomPet = useCallback((uid: string) => {
-    setCustomTeam((prev) => prev.filter((p) => p.uid !== uid));
-  }, []);
-
-  const featuredSovereign = useMemo(
-    () =>
-      config.eggs.find((e) => e.id === config.featuredMilestoneEggId) ||
-      config.eggs.find((e) => e.rarity === 'Divine') ||
-      config.eggs[0],
-    [config.eggs, config.featuredMilestoneEggId]
-  );
-
-  const updateDetected = Boolean(
-    config.updateDetected || telemetry?.updateDetected
-  );
-
-  const officialHeroBanner =
-    !bannerImgFailed && robloxMedia?.bannerUrls?.[0]
-      ? robloxMedia.bannerUrls[0]
-      : null;
-
-  const officialGameIcon =
-    !iconImgFailed && robloxMedia?.iconUrl ? robloxMedia.iconUrl : null;
-
-  const navTabs: Array<{ id: ActiveTab; label: string }> = [
-    { id: 'overview', label: 'Live Tracker' },
-    { id: 'dictionary', label: 'Egg Dictionary' },
-    { id: 'spawns', label: 'Spawn Notifier' },
-    { id: 'customizer', label: 'Customizer' },
-    { id: 'profile', label: 'Player Profile' },
+  const navItems: Array<{
+    id: PageId;
+    label: string;
+    mobileLabel: string;
+    icon: typeof Home;
+  }> = [
+    { id: 'home', label: 'Home', mobileLabel: 'Home', icon: Home },
+    {
+      id: 'live',
+      label: 'Live & Events',
+      mobileLabel: 'Live',
+      icon: Zap,
+    },
+    {
+      id: 'pets',
+      label: 'Pets & Eggs',
+      mobileLabel: 'Pets',
+      icon: Sparkles,
+    },
+    {
+      id: 'world',
+      label: 'Biomes & Notes',
+      mobileLabel: 'Biomes',
+      icon: Globe,
+    },
+    {
+      id: 'calculator',
+      label: 'Calc & Bag',
+      mobileLabel: 'Calc',
+      icon: Calculator,
+    },
   ];
 
   return (
-    <div className="relative min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <ParticleField mode={activeTheme.particleMode} enabled={particlesEnabled} />
-
-      {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/88 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
+      {/* Compact Sticky Top Bar (Strict 3-zone) */}
+      <header className="sticky top-0 z-40 h-14 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <button
             type="button"
-            onClick={() => setActiveTab('overview')}
-            className="font-display text-xl font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => handleNavigate('home')}
+            className="font-display text-lg sm:text-xl font-bold tracking-tight text-[var(--text-primary)] cursor-pointer whitespace-nowrap shrink-0"
           >
             EggPulse
           </button>
 
           <nav
             aria-label="Primary Navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
           >
-            {navTabs.map((tab) => {
-              const active = activeTab === tab.id;
+            {navItems.map((item) => {
+              const active = activePage === item.id;
               return (
                 <button
-                  key={tab.id}
+                  key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 ${
+                  onClick={() => handleNavigate(item.id)}
+                  className={`min-h-[40px] px-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer underline-offset-8 ${
                     active
-                      ? 'text-[var(--text-primary)] underline decoration-[var(--accent-primary)] decoration-2'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline'
+                      ? 'text-[var(--text-primary)] underline decoration-[var(--accent-primary)] decoration-2 font-semibold'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {tab.label}
+                  {item.label}
                 </button>
               );
             })}
           </nav>
 
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsAdminOpen(true)}
-              className="rounded-lg px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
-              style={{
-                backgroundColor: 'var(--accent-primary)',
-                color: 'var(--accent-primary-contrast)',
-              }}
-            >
-              Admin Update
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile Tab Switcher Row */}
-        <div className="flex md:hidden items-center gap-2 overflow-x-auto border-t border-[var(--border-hairline)] px-4 py-2">
-          {navTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-contrast)] font-semibold'
-                    : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            onClick={() => void fetchSiteData()}
+            disabled={isLoading}
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-mono-tabular font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-[var(--accent-primary)] ${
+                isLoading ? 'animate-spin' : ''
+              }`}
+            />
+            <span>{secondsUntilRefresh}s</span>
+          </button>
         </div>
       </header>
 
-      <main id="top" className="relative z-20 space-y-12 pb-16 pt-6 sm:pt-8">
-        {/* Hero Banner (shown on Overview, compact switcher always accessible) */}
-        {activeTab === 'overview' && (
-          <section className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8 space-y-4">
-            {updateDetected && (
-              <div className="glass-elevated flex flex-wrap items-center justify-between gap-3 rounded-xl px-5 py-3 border-[var(--border-strong)]">
-                <div className="text-xs sm:text-sm text-[var(--text-primary)]">
-                  <strong className="text-[var(--accent-primary)]">
-                    New Roblox Update Auto-Synced
-                  </strong>
-                  <span className="text-[var(--text-secondary)]">
-                    {' '}
-                    · Steal an Egg published a newer game timestamp
-                    {config.detectedRobloxUpdatedAt
-                      ? ` (${new Date(config.detectedRobloxUpdatedAt).toLocaleString()})`
-                      : ''}
-                    .
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('spawns')}
-                  className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-solid)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)] cursor-pointer whitespace-nowrap"
-                >
-                  View Spawn Radar
-                </button>
-              </div>
-            )}
-
-            <div
-              className="relative overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]"
-              style={{ backgroundImage: activeTheme.backdropGradient }}
-            >
-              {/* Official Roblox Game Thumbnail Banner when available */}
-              {officialHeroBanner && (
-                <img
-                  src={officialHeroBanner}
-                  alt="Steal an Egg Official Roblox Game Banner"
-                  referrerPolicy="no-referrer"
-                  onError={() => setBannerImgFailed(true)}
-                  className="absolute inset-0 h-full w-full object-cover opacity-35"
-                />
-              )}
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-r from-[var(--bg-canvas)] via-[var(--bg-canvas)]/88 to-[var(--bg-canvas)]/60"
-              />
-
-              <div className="relative grid grid-cols-1 gap-8 p-6 sm:p-10 lg:grid-cols-12 items-stretch">
-                <div className="lg:col-span-7 flex flex-col justify-between gap-6">
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-3">
-                      {officialGameIcon && (
-                        <img
-                          src={officialGameIcon}
-                          alt="Steal an Egg Official Roblox Icon"
-                          referrerPolicy="no-referrer"
-                          onError={() => setIconImgFailed(true)}
-                          className="h-10 w-10 rounded-lg border border-[var(--border-strong)] object-cover shrink-0"
-                        />
-                      )}
-                      <div className="text-xs font-medium text-[var(--accent-primary)]">
-                        {telemetry?.name || 'Steal an Egg'} ·{' '}
-                        {previewThemeId
-                          ? `Previewing ${activeTheme.name}`
-                          : `${config.updateVersion} — ${config.updateTitle}`}
-                      </div>
-                    </div>
-
-                    <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[var(--text-primary)] leading-[1.1] text-balance">
-                      {activeTheme.headline}
-                    </h1>
-                    <p className="max-w-2xl text-sm sm:text-base leading-relaxed text-[var(--text-secondary)]">
-                      {activeTheme.subheadline}
-                    </p>
-                  </div>
-
-                  {/* Theme Switcher Toolbar */}
-                  <div className="space-y-2.5 pt-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-                      <span>Dynamic Theme Engine</span>
-                      <button
-                        type="button"
-                        onClick={() => setParticlesEnabled((v) => !v)}
-                        className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        Atmosphere Particles: {particlesEnabled ? 'On' : 'Off'}
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {(Object.keys(THEME_REGISTRY) as ThemeId[]).map((tId) => {
-                        const t = THEME_REGISTRY[tId];
-                        const isActive = activeThemeId === tId;
-                        return (
-                          <button
-                            key={tId}
-                            type="button"
-                            onClick={() =>
-                              setPreviewThemeId(
-                                tId === config.activeThemeId ? null : tId
-                              )
-                            }
-                            className={`rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                              isActive
-                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-primary-contrast)] font-semibold'
-                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-                            }`}
-                          >
-                            {t.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Featured Milestone Showcase Card using Procedural 3D SVG EggVisual */}
-                <div className="lg:col-span-5 flex flex-col justify-between glass-elevated rounded-xl p-5 gap-4">
-                  <div className="flex items-center gap-4">
-                    <EggVisual
-                      egg={featuredSovereign}
-                      mutationName="Frosted Cursed"
-                      size="lg"
-                    />
-
-                    <div className="min-w-0 space-y-1">
-                      <div className="text-xs font-semibold text-[#FDE047]">
-                        Featured Milestone · Divine
-                      </div>
-                      <h2 className="font-display text-xl font-semibold text-[var(--text-primary)] truncate">
-                        {featuredSovereign?.name || 'Frosted Sovereign'}
-                      </h2>
-                      <div className="font-mono-tabular text-lg font-semibold text-[var(--accent-primary)]">
-                        {formatMoneyPerSec(
-                          featuredSovereign?.incomePerSec || 27_000_000_000
-                        )}
-                      </div>
-                      <div className="text-xs text-[var(--text-muted)]">
-                        Unlock:{' '}
-                        {config.featuredMilestoneGoal.toLocaleString('en-US')}{' '}
-                        Cursed Bells
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5 border-t border-[var(--border-hairline)] pt-4">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('dictionary')}
-                      className="rounded-lg border border-[var(--border-hairline)] bg-slate-950/60 px-3 py-2 text-center text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Egg Dictionary ({config.eggs.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('spawns')}
-                      className="rounded-lg border border-[var(--border-strong)] bg-[var(--accent-primary)]/15 px-3 py-2 text-center text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/25 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Live Spawn Radar
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 pt-5 pb-24 sm:px-6 sm:pt-7 md:pb-12 lg:px-8 space-y-5">
+        {fetchError && (
+          <div className="rounded-xl border border-[var(--accent-amber)]/40 bg-[var(--bg-surface)] px-4 py-3 text-xs text-[var(--accent-amber)]">
+            Live refresh check failed ({fetchError}). Showing the last good saved snapshot
+            {data?.sync.lastSuccessfulSyncAt
+              ? ` from ${new Date(data.sync.lastSuccessfulSyncAt).toLocaleString('en-US')}`
+              : ''}
+            .
+          </div>
         )}
 
-        {activeTab === 'overview' && (
-          <>
-            <LiveTimersBar
-              config={config}
-              telemetry={telemetry}
-              isRefreshingTelemetry={isRefreshingTelemetry}
-              onRefreshTelemetry={() => void refreshTelemetry()}
-              recentHatches={recentHatches}
-              hatchTotals={hatchTotals}
-              cursedBells={cursedBells}
-              onCursedBellsChange={setCursedBells}
-              onLogHatch={handleLogHatch}
-              activePlayerName={
-                profile?.displayName || profile?.name || 'Collector'
-              }
-            />
-
-            <EggIndexSection
-              eggs={config.eggs}
-              ownedEggIds={ownedEggIds}
-              hatchTotals={hatchTotals}
-              onToggleOwned={handleToggleOwned}
-              onSelectForCustomizer={handleSelectForCustomizer}
-            />
-
-            {/* Patch Notes & KV Sync Archive */}
-            <section
-              id="patches"
-              className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-8 space-y-6"
-            >
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                  <p className="text-xs font-medium text-[var(--accent-primary)]">
-                    Zero-Touch Roblox Auto-Sync Changelog
-                  </p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] mt-1">
-                    Recent Game Patch Notes
-                  </h2>
-                </div>
-                <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
-                  Last KV Sync:{' '}
-                  {new Date(config.lastSyncedAt).toLocaleString('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {config.patchNotes.map((patch) => (
-                  <article
-                    key={patch.id}
-                    className="glass-surface rounded-xl p-6 space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-                      <span className="font-semibold text-[var(--accent-primary)]">
-                        {patch.version}
-                      </span>
-                      <span className="font-mono-tabular">
-                        {new Date(patch.publishedAt).toLocaleDateString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
-                      </span>
-                    </div>
-                    <h3 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                      {patch.title}
-                    </h3>
-                    <ul className="space-y-1.5 text-sm text-[var(--text-secondary)] list-disc pl-5">
-                      {patch.highlights.map((line, i) => (
-                        <li key={i}>{line}</li>
-                      ))}
-                    </ul>
-                  </article>
-                ))}
-              </div>
-            </section>
-          </>
+        {activePage === 'home' && (
+          <HomePage
+            data={data}
+            isLoading={isLoading}
+            secondsUntilRefresh={secondsUntilRefresh}
+            onManualRefresh={() => void fetchSiteData()}
+            onNavigate={(page) => handleNavigate(page)}
+            onOpenLiveSection={handleOpenLiveSection}
+          />
         )}
 
-        {activeTab === 'dictionary' && (
-          <EggDictionarySection
-            eggs={config.eggs}
-            ownedEggIds={ownedEggIds}
+        {activePage === 'live' && (
+          <LiveEventsHubPage
+            liveEvents={data?.liveEvents || []}
+            adminAbuseLog={data?.adminAbuseLog || []}
+            spawnLog={data?.spawnLog || null}
+            codes={data?.codes || []}
+            youtube={data?.youtube || null}
+            initialFilter={liveFilter}
+          />
+        )}
+
+        {activePage === 'pets' && (
+          <PetsAndEggsPage
+            items={data?.petsAndEggs || []}
+            ownedIds={ownedIds}
             onToggleOwned={handleToggleOwned}
-            onSelectForCustomizer={handleSelectForCustomizer}
           />
         )}
 
-        {activeTab === 'spawns' && (
-          <SpawnNotifierSection
-            eggs={config.eggs}
-            spawns={spawns}
-            onSpawnCreated={(nextSpawns) => setSpawns(nextSpawns)}
+        {activePage === 'world' && (
+          <WorldAndNotesPage
+            biomes={data?.biomes || []}
+            mutations={data?.mutations || []}
+            events={data?.events || []}
+            updateNotes={data?.updateNotes || []}
           />
         )}
 
-        {activeTab === 'customizer' && (
-          <MutationCustomizer
-            eggs={config.eggs}
-            selectedEggId={customizerEggId}
-            onSelectEggId={setCustomizerEggId}
-            onAddCustomPet={handleAddCustomPet}
-          />
-        )}
-
-        {activeTab === 'profile' && (
-          <RobloxProfileSection
-            eggs={config.eggs}
-            theme={activeTheme}
-            profile={profile}
-            onProfileLoaded={setProfile}
-            ownedEggIds={ownedEggIds}
+        {activePage === 'calculator' && (
+          <CalculatorAndCollectionPage
+            items={data?.petsAndEggs || []}
+            mutations={data?.mutations || []}
+            ownedIds={ownedIds}
             onToggleOwned={handleToggleOwned}
-            customTeam={customTeam}
-            onRemoveCustomPet={handleRemoveCustomPet}
-            cursedBells={cursedBells}
-            onSyncFromServerProfile={(synced) => {
-              setOwnedEggIds(synced.ownedEggIds);
-              setCursedBells(synced.cursedBells);
-            }}
+            onClearCollection={handleClearCollection}
           />
         )}
       </main>
 
-      <footer className="relative z-20 border-t border-[var(--border-hairline)] py-8">
-        <div className="mx-auto flex max-w-[1280px] flex-col gap-3 px-4 text-xs text-[var(--text-muted)] sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <span>EggPulse · Steal an Egg Live Tracker & Index</span>
-          <div className="flex flex-wrap items-center gap-5">
-            {navTabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+      {/* Desktop Footer */}
+      <footer className="hidden md:block border-t border-[var(--border-hairline)] py-6 text-xs text-[var(--text-muted)]">
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4 px-6 lg:px-8">
+          <span>
+            EggPulse · Roblox Public APIs, Steal An Egg Fandom Wiki (CC-BY-SA) &amp; YouTube Data API v3
+          </span>
+          <span>
+            Hosted on Cloudflare Workers &amp; KV · Read-only auto-synced 24/7
+          </span>
         </div>
       </footer>
 
-      <AdminUpdateModal
-        isOpen={isAdminOpen}
-        onClose={() => setIsAdminOpen(false)}
-        config={config}
-        onConfigUpdated={(next) => {
-          setConfig(next);
-          setPreviewThemeId(null);
-          void loadRobloxMedia();
-        }}
-      />
+      {/* Mobile Fixed Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-md md:hidden pb-safe"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activePage === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleNavigate(item.id)}
+              className={`min-h-[54px] flex flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                active
+                  ? 'text-[var(--accent-primary)] font-semibold'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              <span className="truncate max-w-full">{item.mobileLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }
