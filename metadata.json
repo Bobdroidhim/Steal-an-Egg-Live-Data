@@ -1,0 +1,6 @@
+{
+  "name": "EggPulse — Steal an Egg Live Tracker & Index",
+  "description": "Dynamic auto-updating portal for Roblox Steal an Egg featuring Update 17 Christmas World tracking, live timers, complete biome & rarity index, mutation calculator, and Roblox player flex cards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
